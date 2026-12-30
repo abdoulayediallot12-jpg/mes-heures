@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Mes heures et mon épargne</title>
+<meta name="claude:search" content="Application personnelle pour noter les heures de travail, suivre revenus, dépenses et épargne, et ajouter des projets. Utilisable sur téléphone, avec export.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0F5C4A">
+<style>
+:root{--bg:#F2F5F3;--card:#fff;--tx:#17211E;--mu:#55605C;--ac:#0F5C4A;--on:#fff;--ln:#C9D3CF;--sel:#DCE5E1;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101513;--card:#1A211F;--tx:#E8EFEC;--mu:#A5B3AE;--ac:#63C7AC;--on:#08221B;--ln:#3A4743;--sel:#29433B;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#101513;--card:#1A211F;--tx:#E8EFEC;--mu:#A5B3AE;--ac:#63C7AC;--on:#08221B;--ln:#3A4743;--sel:#29433B;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px 16px 90px}h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 8px}
+.c{background:var(--card);border-radius:14px;padding:14px;margin-top:12px}.r{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--ln)}
+.mu{color:var(--mu);font-size:14px}.big{font-size:28px;font-weight:700}
+label{display:block;font-size:14px;color:var(--mu);margin-top:8px}
+input,select,textarea{width:100%;min-height:44px;padding:8px;border:1px solid var(--ln);border-radius:10px;background:var(--card);color:var(--tx);font:inherit}
+button{min-height:44px;border:1px solid var(--ln);border-radius:10px;background:var(--card);color:var(--tx);font:600 15px system-ui;padding:0 12px}
+.p{width:100%;background:var(--ac);color:var(--on);border:0;margin-top:12px}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);display:flex;gap:4px;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}nav button{flex:1;border:0}nav [aria-current=true]{background:var(--sel)}
+progress{width:100%;height:14px;accent-color:var(--ac)}
+</style>
+</head>
+<body>
+<main><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><h1 id="h">Accueil</h1><input id="mo" type="month" aria-label="Mois" style="width:auto"></div>
+<div id="st" class="mu" role="status">Chargement…</div><div id="v"></div></main><nav id="n"></nav>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const T=['Accueil','Heures','Épargne','Projets','Réglages'];let tab=0,D={},ready=false,col=null,dl=null,edit=null,armed='';
+const now=new Date(),iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+$('mo').value=iso(now).slice(0,7);
+const cfg=()=>Object.assign({h:8,goal:15000},D.main&&D.main.cfg),num=(n,d=2)=>n.toLocaleString('fr-BE',{maximumFractionDigits:d}),eur=n=>num(n)+' €';
+function holiday(s){const[y,m,d]=s.split('-').map(Number);const a=y%19,b=y/100|0,c=y%100,h=(19*a+b-(b/4|0)-((b-((b+8)/25|0)+1)/3|0)+15)%30,l=(32+2*(b%4)+2*(c/4|0)-h-c%4)%7,q=(a+11*h+22*l)/451|0,e=new Date(y,((h+l-7*q+114)/31|0)-1,(h+l-7*q+114)%31+1);
+const list=['01-01','05-01','07-21','08-15','11-01','11-11','12-25'];return list.includes(s.slice(5))||[1,39,50].some(k=>{const x=new Date(e);x.setDate(x.getDate()+k);return iso(x)===s})}
+const mins=t=>+t.slice(0,2)*60+ +t.slice(3);
+function calc(x){const t=Math.max(0,((mins(x.end)-mins(x.start)+1440)%1440-x.pause)/60),w=new Date(x.date+'T12:00').getDay();return{t,s:w%6===0||holiday(x.date)?t:Math.max(0,t-cfg().h)}}
+const items=m=>Object.entries((D[m]||{}).items||{}).map(([k,x])=>({k,...x}));
+const all=()=>Object.keys(D).filter(k=>k!=='main').sort().flatMap(items);
+const saved=l=>l.reduce((a,x)=>a+(x.kind==='rev'?x.amount:x.kind==='dep'?-x.amount:0),0);
+async function put(id,data){const old=D[id];D[id]=data;render();try{if(col)await col.doc(id).set(data);else localStorage.setItem('heures-data',JSON.stringify(D));$('st').textContent='Enregistré'+(col?' en ligne':' sur cet appareil')}catch(e){D[id]=old;if(!old)delete D[id];render();$('st').textContent='Échec de l’enregistrement, réessayez.'}}
+function setItem(m,k,x){const it={...((D[m]||{}).items||{})};if(x)it[k]=x;else delete it[k];return put(m,{items:it})}
+const main=p=>put('main',{cfg:cfg(),projects:{},...D.main,...p});
+const field=(id,l,type,val,extra='')=>`<label for="${id}">${l}</label><input id="${id}" type="${type}" value="${esc(val)}" ${extra}>`;
+const row=(a,b,act)=>`<div class="r"><span>${a}</span><span style="text-align:right"><strong>${b}</strong>${act||''}</span></div>`;
+const acts=k=>` <button data-e="${k}" aria-label="Modifier">✎</button> <button data-d="${k}">${armed===k?'Confirmer ?':'✕'}</button>`;
+function render(){
+const m=$('mo').value,l=items(m),hs=l.filter(x=>x.start).sort((a,b)=>a.date.localeCompare(b.date)),mv=l.filter(x=>x.kind),tot=hs.reduce((a,x)=>{const c=calc(x);return{t:a.t+c.t,s:a.s+c.s,km:a.km+(x.km||0)}},{t:0,s:0,km:0}),sv=saved(all()),g=cfg().goal;
+$('h').textContent=T[tab];
+$('n').innerHTML=T.map((t,i)=>`<button data-t="${i}" aria-current="${i===tab}" style="font-size:13px;padding:0 2px">${t}</button>`).join('');
+const goal=`<div class="c"><div class="mu">Total épargné, objectif ${eur(g)}</div><div class="big">${eur(sv)}</div><progress max="${g}" value="${Math.max(0,sv)}"></progress><div class="mu">Reste ${eur(Math.max(0,g-sv))}</div></div>`;
+const dis=ready?'':'disabled';let h='';
+if(tab===0)h=goal+`<div class="c"><h2>Ce mois</h2>${row('Heures travaillées',num(tot.t)+' h')}${row('Heures supplémentaires',num(tot.s)+' h')}${row('Kilomètres',num(tot.km))}${row('Épargne du mois',eur(saved(mv)))}</div>`;
+if(tab===1){const x=edit&&edit.start?edit:{date:iso(now).startsWith(m)?iso(now):m+'-01',start:'07:00',end:'16:30',pause:30,km:'',dest:'',desc:''};
+h=`<div class="c"><h2>Journée</h2>${field('date','Date','date',x.date)}${field('start','Heure de départ','time',x.start)}${field('end','Heure de retour','time',x.end)}${field('pause','Pause (minutes)','number',x.pause,'min="0"')}${field('km','Kilomètres parcourus','number',x.km,'min="0"')}${field('dest','Destination','text',x.dest)}<label for="desc">Travaux effectués</label><textarea id="desc">${esc(x.desc)}</textarea><button class="p" data-a="h" ${dis}>Enregistrer la journée</button></div><div class="c"><h2>${num(tot.t)} h, dont ${num(tot.s)} h suppl.</h2>${hs.map(x=>row(`${x.date.slice(8)}/${x.date.slice(5,7)} · ${x.start}–${x.end}<br><span class="mu">${esc(x.dest)} ${esc(x.desc)}</span>`,num(calc(x).t)+' h',acts(x.k))).join('')||'<div class="mu">Aucune journée ce mois.</div>'}</div>`}
+if(tab===2){const x=edit&&edit.kind?edit:{date:iso(now).startsWith(m)?iso(now):m+'-01',kind:'rev',amount:'',label:''};
+h=goal+`<div class="c"><h2>Revenu ou dépense</h2><label for="kind">Type</label><select id="kind"><option value="rev">Revenu</option><option value="dep" ${x.kind==='dep'?'selected':''}>Dépense</option></select>${field('amount','Montant (€)','number',x.amount,'min="0" step="0.01" inputmode="decimal"')}${field('label','Libellé ou catégorie','text',x.label)}${field('date','Date','date',x.date)}<button class="p" data-a="m" ${dis}>Enregistrer</button></div><div class="c"><h2>Épargne du mois : ${eur(saved(mv))}</h2>${mv.map(x=>row(esc(x.label||'Sans libellé'),(x.kind==='dep'?'−':'+')+eur(x.amount),acts(x.k))).join('')||'<div class="mu">Rien ce mois.</div>'}</div>`}
+if(tab===3){const P=(D.main||{}).projects||{},x=edit&&edit.name!==undefined?edit:{name:'',budget:'',spent:'',note:''};
+h=`<div class="c"><h2>Projet</h2>${field('name','Nom','text',x.name)}${field('budget','Budget (€)','number',x.budget)}${field('spent','Déjà dépensé (€)','number',x.spent)}<label for="note">Étapes et notes</label><textarea id="note">${esc(x.note)}</textarea><button class="p" data-a="p" ${dis}>Enregistrer le projet</button></div>`+Object.entries(P).map(([k,p])=>`<div class="c">${row(esc(p.name),eur(p.spent)+' / '+eur(p.budget),acts(k))}<div class="mu" style="white-space:pre-wrap">${esc(p.note)}</div></div>`).join('')}
+if(tab===4)h=`<div class="c">${field('nh','Heures normales par jour','number',cfg().h,'step="0.25"')}${field('goal','Objectif d’épargne (€)','number',g)}<button class="p" data-a="c" ${dis}>Enregistrer</button></div><div class="c"><h2>Mes données</h2>${dl?' <button class="p" data-a="csv">Télécharger pour Excel (CSV)</button><button class="p" data-a="bk">Télécharger une sauvegarde</button>':'<div class="mu">Téléchargement indisponible ici.</div>'}<label for="rs">Restaurer une sauvegarde (remplace les mois et projets qu’elle contient)</label><input id="rs" type="file" accept=".json"></div>`;
+$('v').innerHTML=h}
+const val=id=>$(id).value.trim(),n=id=>Math.max(0,parseFloat(val(id))||0),say=t=>$('st').textContent=t;
+async function save(filename,data){try{await dl.save({filename,data})}catch(e){say('Téléchargement annulé ou impossible.')}}
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,m=$('mo').value,P={...((D.main||{}).projects||{})};
+if(d.t){tab=+d.t;edit=null;armed='';return render()}
+if(d.e){edit=tab===3?{k:d.e,...P[d.e]}:items(m).find(x=>x.k===d.e);render();return scrollTo(0,0)}
+if(d.d){if(armed!==d.d){armed=d.d;return render()}armed='';if(!ready)return;if(tab===3){delete P[d.d];return main({projects:P})}return setItem(m,d.d,null)}
+const a=d.a;if(!a)return;
+if(a==='h'){if(!val('date')||!val('start')||!val('end'))return say('Indiquez la date et les deux heures.');const x={date:val('date'),start:val('start'),end:val('end'),pause:n('pause'),km:n('km'),dest:val('dest'),desc:val('desc')},nm=x.date.slice(0,7),k='h'+x.date,old=edit&&edit.k;edit=null;$('mo').value=nm;await setItem(nm,k,x);if(old&&old!==k)await setItem(old.slice(1,8),old,null)}
+if(a==='m'){if(!n('amount')||!val('date'))return say('Indiquez un montant et une date.');const x={date:val('date'),kind:val('kind'),amount:n('amount'),label:val('label')},nm=x.date.slice(0,7),old=edit,k=old&&old.kind&&old.date.slice(0,7)===nm?old.k:'m'+Date.now();edit=null;$('mo').value=nm;await setItem(nm,k,x);if(old&&old.kind&&old.date.slice(0,7)!==nm)await setItem(old.date.slice(0,7),old.k,null)}
+if(a==='p'){if(!val('name'))return say('Donnez un nom au projet.');P[edit&&edit.k||'p'+Date.now()]={name:val('name'),budget:n('budget'),spent:n('spent'),note:val('note')};edit=null;main({projects:P})}
+if(a==='c')main({cfg:{h:n('nh'),goal:n('goal')||15000}});
+if(a==='csv'){const q=s=>'"'+String(s??'').replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"',f=v=>String(Math.round(v*100)/100).replace('.',',');
+const L=['Date;Type;Départ;Retour;Pause (min);Heures;Suppl.;Km;Destination / libellé;Travaux;Montant (€)',...all().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>x.start?[x.date,'Travail',x.start,x.end,x.pause,f(calc(x).t),f(calc(x).s),f(x.km),q(x.dest),q(x.desc),''].join(';'):[x.date,x.kind==='dep'?'Dépense':'Revenu','','','','','','',q(x.label),'',f(x.amount)].join(';'))];save('heures-et-epargne.csv','\ufeff'+L.join('\r\n'))}
+if(a==='bk')save('sauvegarde-heures.json',JSON.stringify(D))});
+document.addEventListener('change',async e=>{if(e.target.id==='mo'){edit=null;if(!e.target.value)e.target.value=iso(now).slice(0,7);render()}
+if(e.target.id==='rs'&&ready){try{const j=JSON.parse(await e.target.files[0].text()),ok=Object.entries(j).filter(([k,v])=>(k==='main'&&v.cfg)||(/^\d{4}-\d{2}$/.test(k)&&v.items));if(!ok.length)throw 0;for(const[k,v]of ok)await put(k,v)}catch(x){say('Fichier de sauvegarde non valide.')}}});
+function local(){dl={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)}};if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();try{D=JSON.parse(localStorage.getItem('heures-data'))||{}}catch(e){}ready=true;say('Données gardées sur cet appareil seulement.');render()}
+async function start(){render();if(!window.claude)return local();
+dl=await claude.use('downloads');const db=await claude.use('db'),user=await claude.use('user');
+if(!db||!user){say('Sauvegarde indisponible : ouvrez l’application en étant connecté.');return}
+col=db.collection('data/users/'+await user.id()+'/months');
+col.onSnapshot(s=>{if(s.metadata&&s.metadata.fromCache&&!ready)return;const N={};s.docs.forEach(d=>N[d.id]=JSON.parse(JSON.stringify(d.data())));D=N;const first=!ready;ready=true;if(first){say('Données chargées.');render()}else if(!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))render()},()=>say('Impossible de charger les données. Fermez puis rouvrez l’application.'))}
+start();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
